@@ -1,186 +1,61 @@
 """
 ConnectTel Customer Churn Predictor — Streamlit App
-Editorial "ink & paper" data-terminal theme: monospace terminal-style pipeline
-status, a hand-built radial tick-ring gauge, and rung-tick SHAP factor bars.
-Visual language adapted from an editorial print-data aesthetic (hairline
-rules, an ink/paper palette, ladder-based grayscale hierarchy) combined with
-a terminal boot-log status pattern for the live scoring pipeline.
+Dark corporate theme with an animated prediction pipeline, live risk gauge,
+and per-customer SHAP factor breakdown.
 
-Run with:  streamlit run app/streamlit_app.py
+Run from the project root:  streamlit run app/streamlit_app.py
 """
 
-import math
 import time
 
 import joblib
+import numpy as np
 import pandas as pd
+import plotly.graph_objects as go
 import shap
 import streamlit as st
 
 # ─────────────────────────────────────────────────────────────────────────
-# PAGE CONFIG
+# PAGE CONFIG + THEME
 # ─────────────────────────────────────────────────────────────────────────
 st.set_page_config(
     page_title="ConnectTel Churn Predictor",
-    page_icon="◆",
-    layout="centered",
+    page_icon="📡",
+    layout="wide",
     initial_sidebar_state="collapsed",
 )
 
-# ─────────────────────────────────────────────────────────────────────────
-# DESIGN TOKENS — ink/paper editorial palette, dark ground
-# ─────────────────────────────────────────────────────────────────────────
-INK = "#1b1b19"     # background
-PAPER = "#f1f0ec"   # primary text
-MUTED = "#8b8a84"   # secondary text
-HAIR = "#3a3934"    # hairline rule
-FAINT = "#4c4b45"   # unfilled tick color
-RISK = "#d9695f"    # muted editorial red  — increases risk
-INFO = "#6fa8c9"    # muted editorial blue — decreases risk
-SAFE = "#5fa87c"    # muted editorial green
-WARN = "#c9a227"    # muted editorial amber
-
-EDITORIAL_CSS = f"""
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=IBM+Plex+Serif:wght@500;600&display=swap" rel="stylesheet">
+DARK_CSS = """
 <style>
-    :root {{
-        --ink: {INK}; --paper: {PAPER}; --muted: {MUTED};
-        --hair: {HAIR}; --faint: {FAINT};
-        --risk: {RISK}; --info: {INFO}; --safe: {SAFE}; --warn: {WARN};
-    }}
-
-    .stApp {{ background: var(--ink); color: var(--paper); }}
-    #MainMenu, footer, header {{ visibility: hidden; }}
-
-    html, body, [class*="css"] {{ font-family: 'IBM Plex Mono', monospace; }}
-
-    .eyebrow {{
-        font-size: 11px; letter-spacing: 3px; color: var(--muted);
-        font-weight: 600; text-transform: uppercase; margin-bottom: 2px;
-    }}
-    .headline {{
-        font-family: 'IBM Plex Serif', serif; font-weight: 600;
-        font-size: 30px; color: var(--paper); margin: 4px 0 2px 0;
-    }}
-    .subtitle {{ color: var(--muted); font-size: 13.5px; margin-bottom: 6px; }}
-
-    .section {{
-        border-top: 1px solid var(--hair);
-        padding-top: 18px; margin-top: 28px;
-    }}
-    .section-label {{
-        font-size: 10.5px; letter-spacing: 2.5px; color: var(--muted);
-        font-weight: 600; text-transform: uppercase; margin-bottom: 16px;
-    }}
-
-    /* Terminal-style pipeline status */
-    .terminal-steps {{ font-size: 12px; letter-spacing: 0.5px; }}
-    .term-step {{ margin-right: 22px; color: var(--faint); }}
-    .term-done {{ color: var(--safe); }}
-    .term-active {{ color: var(--paper); font-weight: 600; }}
-    .term-pending {{ color: var(--faint); }}
-    .hairline-track {{ height: 1px; background: var(--hair); margin-top: 12px; }}
-    .hairline-fill {{ height: 1px; background: var(--paper); }}
-
-    /* Result */
-    .badge {{
-        font-size: 13px; letter-spacing: 2px; font-weight: 700;
-        text-transform: uppercase; padding-left: 12px; margin-bottom: 4px;
-        display: inline-block;
-    }}
-    .gauge-wrap {{ display: flex; justify-content: center; margin: 8px 0 22px 0; }}
-    .verdict-note {{
-        text-align: center; color: var(--muted); font-size: 12px;
-        margin-top: -8px; margin-bottom: 4px;
-    }}
-
-    /* Factor rows */
-    .factor-row {{
-        display: flex; align-items: center; justify-content: space-between;
-        padding: 10px 0; border-bottom: 1px solid var(--hair);
-        font-size: 12px; flex-wrap: wrap; gap: 6px;
-    }}
-    .factor-row:last-child {{ border-bottom: none; }}
-    .factor-label {{ color: var(--paper); letter-spacing: 0.2px; flex: 1 1 200px; }}
-    .factor-viz {{ display: flex; align-items: center; gap: 12px; }}
-    .factor-dir {{
-        font-size: 10.5px; letter-spacing: 1px; text-transform: uppercase;
-        width: 100px;
-    }}
-    .footnote {{ color: var(--muted); font-size: 11px; margin-top: 18px; line-height: 1.6; }}
-
-    /* Native widget reskin — flat, hairline-bordered, no rounded gradients */
-    div[data-testid="stSlider"] label, div[data-testid="stSelectbox"] label,
-    div[data-testid="stNumberInput"] label {{
-        color: var(--muted) !important; font-size: 11.5px !important;
-        letter-spacing: 1px; text-transform: uppercase;
-    }}
-    .stButton > button {{
-        background: transparent; color: var(--paper);
-        border: 1px solid var(--paper); border-radius: 0;
-        font-family: 'IBM Plex Mono', monospace; letter-spacing: 2px;
-        text-transform: uppercase; font-size: 12.5px; font-weight: 600;
-        padding: 10px 0; width: 100%;
-    }}
-    .stButton > button:hover {{ background: var(--paper); color: var(--ink); }}
+@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&display=swap');
+:root { --panel:#121e33; --line:#263855; --text:#e8eef8; --muted:#96a6bf;
+        --accent:#4cc3ff; --danger:#ff7a7a; --safe:#3ddc97; }
+.stApp { background:#0c1524; color:var(--text); font-family:'IBM Plex Sans',sans-serif; }
+#MainMenu, footer, header { visibility:hidden; }
+.block-container { max-width:1120px; padding-top:2rem; }
+.ct-header { border-bottom:1px solid var(--line); padding-bottom:18px; margin-bottom:12px; }
+.ct-title { font-size:30px; font-weight:700; margin:0; }
+.ct-subtitle { color:var(--muted); margin:4px 0 0; }
+.ct-heading { font-size:18px; font-weight:600; margin:0 0 4px; }
+.ct-note { color:var(--muted); font-size:14px; margin:0 0 8px; }
+.st-key-profile, .st-key-result, .st-key-factors {
+    background:var(--panel); border-color:var(--line); border-radius:12px; padding:22px; }
+.stButton button { background:var(--accent); color:#06121f; border:0;
+    border-radius:8px; font-weight:600; min-height:46px; }
+.stButton button:hover { background:#7ad3ff; color:#06121f; }
+.stButton button:focus-visible { outline:3px solid #fff; outline-offset:2px; }
+.pipeline { display:flex; margin:8px 0; }
+.step { flex:1; text-align:center; font-size:12px; color:var(--muted);
+    border-top:3px solid var(--line); padding-top:8px; }
+.step-active { color:var(--accent); border-color:var(--accent); font-weight:600; }
+.step-done { color:var(--safe); border-color:var(--safe); }
+.verdict { font-size:22px; font-weight:700; margin:0; }
+.factor { margin-top:14px; font-size:14px; }
+.factor-head { display:flex; justify-content:space-between; gap:12px; margin-bottom:6px; }
+.track { background:#0c1524; border-radius:4px; height:8px; overflow:hidden; }
 </style>
 """
-st.markdown(EDITORIAL_CSS, unsafe_allow_html=True)
-
-
-# ─────────────────────────────────────────────────────────────────────────
-# CUSTOM SVG COMPONENTS — radial tick-ring gauge & rung-tick factor bars
-# ─────────────────────────────────────────────────────────────────────────
-def tick_ring_svg(value: float, size: int = 220, n_ticks: int = 72) -> str:
-    """A dial made of radial dashes, one per ~1.4 percentage points, filled
-    clockwise from the top. Color reflects the risk band the value falls in."""
-    color = RISK if value >= 70 else WARN if value >= 40 else SAFE
-    cx = cy = size / 2
-    outer_r = size / 2 - 12
-    inner_r = outer_r - 16
-    filled = round(value / 100 * n_ticks)
-    lines = []
-    for i in range(n_ticks):
-        angle = math.radians(i * (360 / n_ticks) - 90)
-        x1, y1 = cx + inner_r * math.cos(angle), cy + inner_r * math.sin(angle)
-        x2, y2 = cx + outer_r * math.cos(angle), cy + outer_r * math.sin(angle)
-        major = i % (n_ticks // 4) == 0
-        sw = 2.6 if major else 1.4
-        c = color if i < filled else FAINT
-        lines.append(
-            f'<line x1="{x1:.1f}" y1="{y1:.1f}" x2="{x2:.1f}" y2="{y2:.1f}" '
-            f'stroke="{c}" stroke-width="{sw}" stroke-linecap="round"/>'
-        )
-    return f'''<svg viewBox="0 0 {size} {size}" width="{size}" height="{size}">
-        {"".join(lines)}
-        <text x="{cx}" y="{cy - 2}" text-anchor="middle" font-family="IBM Plex Mono, monospace"
-              font-size="36" font-weight="700" fill="{PAPER}">{value:.0f}%</text>
-        <text x="{cx}" y="{cy + 24}" text-anchor="middle" font-family="IBM Plex Mono, monospace"
-              font-size="10.5" letter-spacing="2.5" fill="{MUTED}">CHURN RISK</text>
-    </svg>'''
-
-
-def rung_bar_svg(pct_width: float, color: str, width: int = 200, height: int = 22, n: int = 22) -> str:
-    """A magnitude bar built from countable ticks rather than a solid fill —
-    every 5th tick drawn taller, echoing a ruled scale."""
-    filled = round(pct_width / 100 * n)
-    tick_w = width / n
-    lines = []
-    for i in range(n):
-        x = i * tick_w + tick_w / 2
-        tall = (i + 1) % 5 == 0
-        h = height * (0.95 if tall else 0.55)
-        y2 = height
-        y1 = y2 - h
-        c = color if i < filled else FAINT
-        sw = 2.4 if tall else 1.5
-        lines.append(
-            f'<line x1="{x:.1f}" y1="{y1:.1f}" x2="{x:.1f}" y2="{y2:.1f}" '
-            f'stroke="{c}" stroke-width="{sw}" stroke-linecap="round"/>'
-        )
-    return f'<svg viewBox="0 0 {width} {height}" width="{width}" height="{height}">{"".join(lines)}</svg>'
-
+st.markdown(DARK_CSS, unsafe_allow_html=True)
 
 # ─────────────────────────────────────────────────────────────────────────
 # LOAD MODEL + EXPLAINER (cached so this only runs once per session)
@@ -199,165 +74,153 @@ model, model_columns, explainer = load_artifacts()
 # HEADER
 # ─────────────────────────────────────────────────────────────────────────
 st.markdown(
-    '<div class="eyebrow">CONNECTTEL ANALYTICS</div>'
-    '<div class="headline">Churn Risk Terminal</div>'
-    '<div class="subtitle">Live risk scoring for the retention team</div>',
+    '<div class="ct-header"><p class="ct-title">📡 ConnectTel churn predictor</p>'
+    '<p class="ct-subtitle">Check how likely a customer is to leave, and see what drives the score.</p></div>',
     unsafe_allow_html=True,
 )
 
-# ─────────────────────────────────────────────────────────────────────────
-# INPUT SECTION
-# ─────────────────────────────────────────────────────────────────────────
-st.markdown('<div class="section"><div class="section-label">Customer Profile</div></div>', unsafe_allow_html=True)
+left, right = st.columns([5, 7], gap="large")
 
-col1, col2 = st.columns(2)
-with col1:
+# ─────────────────────────────────────────────────────────────────────────
+# INPUT CARD
+# ─────────────────────────────────────────────────────────────────────────
+with left, st.container(border=True, key="profile"):
+    st.markdown('<p class="ct-heading">Customer profile</p>', unsafe_allow_html=True)
     tenure = st.slider("Tenure (months)", 0, 72, 12)
-    monthly_charges = st.number_input("Monthly Charges ($)", 0.0, 200.0, 70.0, step=1.0)
-    contract = st.selectbox("Contract Type", ["Month-to-month", "One year", "Two year"])
-with col2:
-    total_charges = st.number_input("Total Charges ($)", 0.0, 10000.0, 840.0, step=10.0)
-    internet_service = st.selectbox("Internet Service", ["DSL", "Fiber optic", "No"])
-    tech_support = st.selectbox("Tech Support", ["Yes", "No"])
-
-predict_clicked = st.button("Run Prediction \u2192")
+    col1, col2 = st.columns(2)
+    with col1:
+        monthly_charges = st.number_input("Monthly charges ($)", 0.0, 200.0, 70.0, step=1.0)
+    with col2:
+        total_charges = st.number_input("Total charges ($)", 0.0, 10000.0, 840.0, step=10.0)
+    contract = st.selectbox("Contract type", ["Month-to-month", "One year", "Two year"])
+    internet_service = st.selectbox("Internet service", ["DSL", "Fiber optic", "No"])
+    tech_support = st.radio("Tech support", ["Yes", "No"], horizontal=True)
+    predict_clicked = st.button("Run prediction", use_container_width=True)
 
 # ─────────────────────────────────────────────────────────────────────────
-# TERMINAL-STYLE PIPELINE RENDERER
+# PIPELINE RENDERER
 # ─────────────────────────────────────────────────────────────────────────
-STEPS = ["INPUT", "PREPROCESS", "SCORE", "RESULT"]
+STEPS = ["Input Received", "Preprocessing", "Model Scoring", "Result Ready"]
 
 
 def render_pipeline(active_index, placeholder):
-    """active_index: steps before this are 'done' [\u2713], this one is 'active'
-    [\u25cf], the rest are 'pending' [\u00b7]. A hairline rule fills underneath
-    proportionally, echoing a terminal boot-log progress bar."""
-    parts = []
+    """Steps before active_index are done, that one is active, the rest pending."""
+    steps = ""
     for i, label in enumerate(STEPS):
-        if i < active_index:
-            mark, cls = "\u2713", "term-done"
-        elif i == active_index:
-            mark, cls = "\u25cf", "term-active"
-        else:
-            mark, cls = "\u00b7", "term-pending"
-        parts.append(f'<span class="term-step {cls}">[{mark}] {label}</span>')
-    progress = min(100, active_index / len(STEPS) * 100)
-    # NOTE: built as a single line on purpose — a multi-line indented HTML
-    # string passed to st.markdown can get misread as an indented code block
-    # by the Markdown parser (see the note above render_pipeline's caller).
-    html = (
-        '<div class="section">'
-        '<div class="section-label">Prediction Pipeline</div>'
-        f'<div class="terminal-steps">{"".join(parts)}</div>'
-        f'<div class="hairline-track"><div class="hairline-fill" style="width:{progress:.0f}%"></div></div>'
-        '</div>'
-    )
-    placeholder.markdown(html, unsafe_allow_html=True)
+        state = "step-done" if i < active_index else "step-active" if i == active_index else ""
+        mark = "✓ " if i < active_index else ""
+        steps += f'<div class="step {state}">{mark}{label}</div>'
+    placeholder.markdown(f'<div class="pipeline">{steps}</div>', unsafe_allow_html=True)
+
+
+FEATURE_NAMES = {
+    "tenure": "Tenure",
+    "MonthlyCharges": "Monthly charges",
+    "TotalCharges": "Total charges",
+    "TechSupport_Yes": "Has tech support",
+}
+
+
+def describe_feature(column, value):
+    """Readable label for a model column, including this customer's value."""
+    if column == "tenure":
+        return f"Tenure: {value:.0f} months"
+    if column in ("MonthlyCharges", "TotalCharges"):
+        return f"{FEATURE_NAMES[column]}: &#36;{value:,.0f}"
+    name = FEATURE_NAMES.get(column, column.replace("InternetService", "Internet service").replace("_", ": "))
+    return f"{name}: {'yes' if value else 'no'}"
 
 
 # ─────────────────────────────────────────────────────────────────────────
 # PREDICTION FLOW
 # ─────────────────────────────────────────────────────────────────────────
-if predict_clicked:
-    pipeline_slot = st.empty()
+with right:
+    if predict_clicked:
+        pipeline_slot = st.empty()
 
-    # Step 0: Input received
-    render_pipeline(0, pipeline_slot)
-    time.sleep(0.35)
+        # Step 0: Input received
+        render_pipeline(0, pipeline_slot)
+        time.sleep(0.35)
 
-    # Step 1: Preprocessing — build the aligned feature row
-    render_pipeline(1, pipeline_slot)
-    input_dict = {
-        "tenure": tenure,
-        "MonthlyCharges": monthly_charges,
-        "TotalCharges": total_charges,
-        f"Contract_{contract}": 1,
-        f"InternetService_{internet_service}": 1,
-        "TechSupport_Yes": 1 if tech_support == "Yes" else 0,
-    }
-    input_df = pd.DataFrame([input_dict]).reindex(columns=model_columns, fill_value=0)
-    time.sleep(0.45)
+        # Step 1: Preprocessing — build the aligned feature row
+        render_pipeline(1, pipeline_slot)
+        input_dict = {
+                "tenure": tenure,
+                "MonthlyCharges": monthly_charges,
+                "TotalCharges": total_charges,
+                f"Contract_{contract}": 1,
+                f"InternetService_{internet_service}": 1,
+                "TechSupport_Yes": 1 if tech_support == "Yes" else 0,
+            }
+        input_df = pd.DataFrame([input_dict]).reindex(columns=model_columns, fill_value=0)
+        time.sleep(0.45)
 
-    # Step 2: Model scoring
-    render_pipeline(2, pipeline_slot)
-    proba = model.predict_proba(input_df)[0][1]
-    shap_values = explainer.shap_values(input_df)
-    row_shap = shap_values[0] if not isinstance(shap_values, list) else shap_values[1][0]
-    time.sleep(0.5)
+        # Step 2: Model scoring
+        render_pipeline(2, pipeline_slot)
+        proba = model.predict_proba(input_df)[0][1]
+        shap_values = explainer.shap_values(input_df)
+        row_shap = shap_values[0] if not isinstance(shap_values, list) else shap_values[1][0]
+        time.sleep(0.5)
 
-    # Step 3: Done — hold briefly so the user sees all checkmarks, then clear
-    render_pipeline(4, pipeline_slot)  # 4 = all steps show as done
-    time.sleep(0.5)
-    pipeline_slot.empty()  # remove the pipeline entirely — result takes its place, no leftover gap
+        # Step 3: Done — hold briefly so the user sees all checkmarks, then clear
+        render_pipeline(4, pipeline_slot)  # 4 = all steps show as done
+        time.sleep(0.5)
+        pipeline_slot.empty()  # remove the pipeline entirely — result takes its place, no leftover gap
 
-    is_high_risk = proba > 0.5
-    churn_pct = proba * 100
-    badge_color = RISK if is_high_risk else SAFE
-    badge_text = "\u25b2 High Risk" if is_high_risk else "\u25bc Low Risk"
+        is_high_risk = proba > 0.5
+        color = "#ff7a7a" if is_high_risk else "#3ddc97"
+        verdict = "High churn risk" if is_high_risk else "Low churn risk"
 
-    # ── Result: badge + tick-ring gauge ─────────────────────────────────
-    # Built as a single-line string — see the note in render_pipeline() on
-    # why multi-line indented HTML passed to st.markdown is risky here.
-    verdict_text = ("Recommend routing this customer to the retention team." if is_high_risk
-                     else "Customer appears stable \u2014 no action needed.")
-    result_html = (
-        '<div class="section">'
-        '<div class="section-label">Prediction Result</div>'
-        f'<div class="badge" style="border-left:2px solid {badge_color}; color:{badge_color};">{badge_text}</div>'
-        f'<div class="gauge-wrap">{tick_ring_svg(churn_pct)}</div>'
-        f'<div class="verdict-note">{verdict_text}</div>'
-        '</div>'
-    )
-    st.markdown(result_html, unsafe_allow_html=True)
+        with st.container(border=True, key="result"):
+            st.markdown(f'<p class="verdict" style="color:{color}">{verdict}</p>'
+                        '<p class="ct-note">Estimated chance of churn. The marker shows the 50% cut-off.</p>',
+                        unsafe_allow_html=True)
+            fig = go.Figure(go.Indicator(
+                mode="gauge+number",
+                value=proba * 100,
+                number={"suffix": "%", "valueformat": ".1f", "font": {"size": 44}},
+                gauge={
+                    "axis": {"range": [0, 100], "tickcolor": "#96a6bf"},
+                    "bar": {"color": color, "thickness": 0.35},
+                    "bgcolor": "#1b2a45",
+                    "borderwidth": 0,
+                    "threshold": {"line": {"color": "#e8eef8", "width": 3}, "thickness": 0.8, "value": 50},
+                },
+            ))
+            fig.update_layout(paper_bgcolor="rgba(0,0,0,0)", height=240,
+                              margin=dict(l=30, r=30, t=20, b=10), font={"color": "#e8eef8"})
+            st.plotly_chart(fig, use_container_width=True)
+            if is_high_risk:
+                st.warning("Recommend routing this customer to the retention team.")
+            else:
+                st.success("Customer appears stable. No action needed.")
 
-    # ── Why This Score — rung-tick SHAP factor breakdown ────────────────
-    factor_df = (
-        pd.DataFrame({"feature": model_columns, "impact": row_shap})
-        .assign(abs_impact=lambda d: d["impact"].abs())
-        .sort_values("abs_impact", ascending=False)
-        .head(5)
-    )
-    max_abs = factor_df["abs_impact"].max() or 1
-
-    # Each row — and the assembled block below — is built as a single-line
-    # string on purpose. st.markdown feeds this through a Markdown parser
-    # before it becomes HTML, and a multi-line string with a blank line
-    # followed by 4+ spaces of indentation gets misread as an *indented code
-    # block* (a plain Markdown rule) instead of being passed through as HTML
-    # — which is exactly what happened here during testing: the factor list
-    # rendered as literal escaped tags instead of styled rows. Flattening
-    # every dynamically-built fragment to one line sidesteps that rule
-    # entirely, regardless of how many rows are joined together.
-    row_parts = []
-    for _, row in factor_df.iterrows():
-        pct = (row["abs_impact"] / max_abs) * 100
-        color = RISK if row["impact"] > 0 else INFO
-        direction = "increases risk" if row["impact"] > 0 else "decreases risk"
-        row_parts.append(
-            '<div class="factor-row">'
-            f'<div class="factor-label">{row["feature"]}</div>'
-            '<div class="factor-viz">'
-            f'{rung_bar_svg(pct, color)}'
-            f'<span class="factor-dir" style="color:{color}">{direction}</span>'
-            '</div>'
-            '</div>'
+        factor_df = (
+            pd.DataFrame({"feature": model_columns, "impact": row_shap, "value": input_df.iloc[0].values})
+            .assign(abs_impact=lambda d: d["impact"].abs())
+            .sort_values("abs_impact", ascending=False)
+            .head(5)
         )
-    rows_html = "".join(row_parts)
+        max_abs = factor_df["abs_impact"].max() or 1
 
-    factors_html = (
-        '<div class="section">'
-        '<div class="section-label">Why This Score \u2014 Top Contributing Factors</div>'
-        f'{rows_html}'
-        '<div class="footnote">Red = pushes risk up &nbsp;&nbsp;\u00b7&nbsp;&nbsp; Blue = pulls risk down. '
-        "Computed live via shap.TreeExplainer on this customer's inputs.</div>"
-        '</div>'
-    )
-    st.markdown(factors_html, unsafe_allow_html=True)
+        rows = ""
+        for _, row in factor_df.iterrows():
+            pct = round(row["abs_impact"] / max_abs * 100)
+            bar = "#ff7a7a" if row["impact"] > 0 else "#4cc3ff"
+            direction = "▲ Raises risk" if row["impact"] > 0 else "▼ Lowers risk"
+            rows += (f'<div class="factor"><div class="factor-head">'
+                     f'<span>{describe_feature(row["feature"], row["value"])}</span>'
+                     f'<span style="color:{bar}">{direction}</span></div>'
+                     f'<div class="track"><div style="width:{pct}%;height:100%;background:{bar}"></div></div></div>')
 
-else:
-    st.markdown(
-        '<p style="color:#8b8a84; font-size:12.5px; margin-top:24px;">'
-        "Fill in the customer profile above and run the prediction."
-        "</p>",
-        unsafe_allow_html=True,
-    )
+        with st.container(border=True, key="factors"):
+            st.markdown('<p class="ct-heading">Why this score</p>'
+                        '<p class="ct-note">The five strongest factors for this customer. Longer bars matter more.</p>'
+                        + rows, unsafe_allow_html=True)
+
+    else:
+        with st.container(border=True, key="result"):
+            st.markdown('<p class="ct-heading">No prediction yet</p>'
+                        '<p class="ct-note">Fill in the customer profile and select Run prediction. '
+                        'You will see the churn probability, a recommended action and the main factors.</p>',
+                        unsafe_allow_html=True)
