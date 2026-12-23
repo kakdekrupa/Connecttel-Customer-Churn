@@ -1,17 +1,13 @@
 """
 ConnectTel Customer Churn Predictor — Streamlit App
-Dark corporate theme with an animated prediction pipeline, live risk gauge,
-and per-customer SHAP factor breakdown.
+Plain light theme with a risk summary and per-customer SHAP factor table.
 
 Run from the project root:  streamlit run app/streamlit_app.py
 """
 
-import time
-
 import joblib
 import numpy as np
 import pandas as pd
-import plotly.graph_objects as go
 import shap
 import streamlit as st
 
@@ -20,42 +16,28 @@ import streamlit as st
 # ─────────────────────────────────────────────────────────────────────────
 st.set_page_config(
     page_title="ConnectTel Churn Predictor",
-    page_icon="📡",
     layout="wide",
     initial_sidebar_state="collapsed",
 )
 
-DARK_CSS = """
+CSS = """
 <style>
-@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&display=swap');
-:root { --panel:#121e33; --line:#263855; --text:#e8eef8; --muted:#96a6bf;
-        --accent:#4cc3ff; --danger:#ff7a7a; --safe:#3ddc97; }
-.stApp { background:#0c1524; color:var(--text); font-family:'IBM Plex Sans',sans-serif; }
 #MainMenu, footer, header { visibility:hidden; }
-.block-container { max-width:1120px; padding-top:2rem; }
-.ct-header { border-bottom:1px solid var(--line); padding-bottom:18px; margin-bottom:12px; }
-.ct-title { font-size:30px; font-weight:700; margin:0; }
-.ct-subtitle { color:var(--muted); margin:4px 0 0; }
-.ct-heading { font-size:18px; font-weight:600; margin:0 0 4px; }
-.ct-note { color:var(--muted); font-size:14px; margin:0 0 8px; }
-.st-key-profile, .st-key-result, .st-key-factors {
-    background:var(--panel); border-color:var(--line); border-radius:12px; padding:22px; }
-.stButton button { background:var(--accent); color:#06121f; border:0;
-    border-radius:8px; font-weight:600; min-height:46px; }
-.stButton button:hover { background:#7ad3ff; color:#06121f; }
-.stButton button:focus-visible { outline:3px solid #fff; outline-offset:2px; }
-.pipeline { display:flex; margin:8px 0; }
-.step { flex:1; text-align:center; font-size:12px; color:var(--muted);
-    border-top:3px solid var(--line); padding-top:8px; }
-.step-active { color:var(--accent); border-color:var(--accent); font-weight:600; }
-.step-done { color:var(--safe); border-color:var(--safe); }
-.verdict { font-size:22px; font-weight:700; margin:0; }
-.factor { margin-top:14px; font-size:14px; }
-.factor-head { display:flex; justify-content:space-between; gap:12px; margin-bottom:6px; }
-.track { background:#0c1524; border-radius:4px; height:8px; overflow:hidden; }
+.block-container { max-width:1080px; padding-top:1.5rem; }
+.ct-header { border-bottom:1px solid #d5d9de; padding-bottom:12px; margin-bottom:8px; }
+.ct-title { font-size:22px; font-weight:600; margin:0; }
+.ct-subtitle, .ct-note { color:#5b636e; font-size:14px; margin:2px 0 8px; }
+.ct-heading { font-size:16px; font-weight:600; margin:0 0 4px; }
+.ct-score { font-size:40px; font-weight:600; line-height:1.2; margin:0; font-variant-numeric:tabular-nums; }
+.scale { position:relative; height:8px; background:#e5e7eb; margin:10px 0 4px; }
+.scale-fill { height:100%; }
+.scale-mark { position:absolute; left:50%; top:-4px; width:2px; height:16px; background:#1a1d21; }
+.factors { width:100%; border-collapse:collapse; font-size:14px; }
+.factors th, .factors td { border:0; border-bottom:1px solid #e5e7eb; padding:8px 4px; text-align:left; }
+.factors .num { text-align:right; font-variant-numeric:tabular-nums; }
 </style>
 """
-st.markdown(DARK_CSS, unsafe_allow_html=True)
+st.markdown(CSS, unsafe_allow_html=True)
 
 # ─────────────────────────────────────────────────────────────────────────
 # LOAD MODEL + EXPLAINER (cached so this only runs once per session)
@@ -74,7 +56,7 @@ model, model_columns, explainer = load_artifacts()
 # HEADER
 # ─────────────────────────────────────────────────────────────────────────
 st.markdown(
-    '<div class="ct-header"><p class="ct-title">📡 ConnectTel churn predictor</p>'
+    '<div class="ct-header"><p class="ct-title">ConnectTel churn predictor</p>'
     '<p class="ct-subtitle">Check how likely a customer is to leave, and see what drives the score.</p></div>',
     unsafe_allow_html=True,
 )
@@ -98,21 +80,8 @@ with left, st.container(border=True, key="profile"):
     predict_clicked = st.button("Run prediction", use_container_width=True)
 
 # ─────────────────────────────────────────────────────────────────────────
-# PIPELINE RENDERER
+# FEATURE LABELS
 # ─────────────────────────────────────────────────────────────────────────
-STEPS = ["Input Received", "Preprocessing", "Model Scoring", "Result Ready"]
-
-
-def render_pipeline(active_index, placeholder):
-    """Steps before active_index are done, that one is active, the rest pending."""
-    steps = ""
-    for i, label in enumerate(STEPS):
-        state = "step-done" if i < active_index else "step-active" if i == active_index else ""
-        mark = "✓ " if i < active_index else ""
-        steps += f'<div class="step {state}">{mark}{label}</div>'
-    placeholder.markdown(f'<div class="pipeline">{steps}</div>', unsafe_allow_html=True)
-
-
 FEATURE_NAMES = {
     "tenure": "Tenure",
     "MonthlyCharges": "Monthly charges",
@@ -136,14 +105,6 @@ def describe_feature(column, value):
 # ─────────────────────────────────────────────────────────────────────────
 with right:
     if predict_clicked:
-        pipeline_slot = st.empty()
-
-        # Step 0: Input received
-        render_pipeline(0, pipeline_slot)
-        time.sleep(0.35)
-
-        # Step 1: Preprocessing — build the aligned feature row
-        render_pipeline(1, pipeline_slot)
         input_dict = {
                 "tenure": tenure,
                 "MonthlyCharges": monthly_charges,
@@ -153,43 +114,25 @@ with right:
                 "TechSupport_Yes": 1 if tech_support == "Yes" else 0,
             }
         input_df = pd.DataFrame([input_dict]).reindex(columns=model_columns, fill_value=0)
-        time.sleep(0.45)
 
-        # Step 2: Model scoring
-        render_pipeline(2, pipeline_slot)
         proba = model.predict_proba(input_df)[0][1]
         shap_values = explainer.shap_values(input_df)
         row_shap = shap_values[0] if not isinstance(shap_values, list) else shap_values[1][0]
-        time.sleep(0.5)
 
-        # Step 3: Done — hold briefly so the user sees all checkmarks, then clear
-        render_pipeline(4, pipeline_slot)  # 4 = all steps show as done
-        time.sleep(0.5)
-        pipeline_slot.empty()  # remove the pipeline entirely — result takes its place, no leftover gap
 
         is_high_risk = proba > 0.5
-        color = "#ff7a7a" if is_high_risk else "#3ddc97"
+        color = "#b42318" if is_high_risk else "#1e7a46"
         verdict = "High churn risk" if is_high_risk else "Low churn risk"
 
         with st.container(border=True, key="result"):
-            st.markdown(f'<p class="verdict" style="color:{color}">{verdict}</p>'
-                        '<p class="ct-note">Estimated chance of churn. The marker shows the 50% cut-off.</p>',
-                        unsafe_allow_html=True)
-            fig = go.Figure(go.Indicator(
-                mode="gauge+number",
-                value=proba * 100,
-                number={"suffix": "%", "valueformat": ".1f", "font": {"size": 44}},
-                gauge={
-                    "axis": {"range": [0, 100], "tickcolor": "#96a6bf"},
-                    "bar": {"color": color, "thickness": 0.35},
-                    "bgcolor": "#1b2a45",
-                    "borderwidth": 0,
-                    "threshold": {"line": {"color": "#e8eef8", "width": 3}, "thickness": 0.8, "value": 50},
-                },
-            ))
-            fig.update_layout(paper_bgcolor="rgba(0,0,0,0)", height=240,
-                              margin=dict(l=30, r=30, t=20, b=10), font={"color": "#e8eef8"})
-            st.plotly_chart(fig, use_container_width=True)
+            st.markdown(
+                f'<p class="ct-heading">Churn probability</p>'
+                f'<p class="ct-score">{proba * 100:.1f}%</p>'
+                f'<p style="color:{color};font-weight:600;margin:0">{verdict}</p>'
+                f'<div class="scale"><div class="scale-fill" style="width:{proba * 100:.1f}%;background:{color}"></div>'
+                '<div class="scale-mark"></div></div>'
+                '<p class="ct-note">Model estimate. The mark shows the 50% high-risk cut-off.</p>',
+                unsafe_allow_html=True)
             if is_high_risk:
                 st.warning("Recommend routing this customer to the retention team.")
             else:
@@ -205,18 +148,18 @@ with right:
 
         rows = ""
         for _, row in factor_df.iterrows():
-            pct = round(row["abs_impact"] / max_abs * 100)
-            bar = "#ff7a7a" if row["impact"] > 0 else "#4cc3ff"
-            direction = "▲ Raises risk" if row["impact"] > 0 else "▼ Lowers risk"
-            rows += (f'<div class="factor"><div class="factor-head">'
-                     f'<span>{describe_feature(row["feature"], row["value"])}</span>'
-                     f'<span style="color:{bar}">{direction}</span></div>'
-                     f'<div class="track"><div style="width:{pct}%;height:100%;background:{bar}"></div></div></div>')
+            tint = "#b42318" if row["impact"] > 0 else "#1e7a46"
+            direction = "Raises risk" if row["impact"] > 0 else "Lowers risk"
+            rows += (f'<tr><td>{describe_feature(row["feature"], row["value"])}</td>'
+                     f'<td style="color:{tint}">{direction}</td>'
+                     f'<td class="num">{row["impact"]:+.3f}</td></tr>')
 
         with st.container(border=True, key="factors"):
-            st.markdown('<p class="ct-heading">Why this score</p>'
-                        '<p class="ct-note">The five strongest factors for this customer. Longer bars matter more.</p>'
-                        + rows, unsafe_allow_html=True)
+            st.markdown('<p class="ct-heading">Main factors</p>'
+                        '<p class="ct-note">Top five SHAP values for this customer. '
+                        'They are model units, not percentage points.</p>'
+                        '<table class="factors"><tr><th>Factor</th><th>Effect</th><th class="num">SHAP</th></tr>'
+                        + rows + '</table>', unsafe_allow_html=True)
 
     else:
         with st.container(border=True, key="result"):
